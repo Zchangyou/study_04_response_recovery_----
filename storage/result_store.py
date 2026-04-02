@@ -11,12 +11,16 @@ try:
         ScenarioExportPayload,
         StudyResultBundle,
     )
+    from xd_supply_chain.studies.study_04_response_recovery.plot_figure import (
+        export_plot_report,
+    )
     from xd_supply_chain.studies.study_04_response_recovery.visualization import (
         build_dashboard_visualization_html,
         build_network_visualization_html,
     )
 except ImportError:
     from core.contracts import FIXED_RESULTS_ROOT, ScenarioExportPayload, StudyResultBundle
+    from plot_figure import export_plot_report
     from visualization import build_dashboard_visualization_html, build_network_visualization_html
 
 
@@ -84,6 +88,14 @@ def _scenario_table_exports(
         "response_playbooks": scenario.response_playbooks,
         "recovery_plans": scenario.recovery_plans,
         "recovery_comparison": scenario.recovery_comparison,
+        "interruption_seed_event_log": scenario.interruption_seed_event_log,
+        "propagation_edge_event_log": scenario.propagation_edge_event_log,
+        "node_state_transition_log": scenario.node_state_transition_log,
+        "recovery_execution_event_log": scenario.recovery_execution_event_log,
+        "propagation_episode_summary": scenario.propagation_episode_summary,
+        "node_status_timeseries": scenario.node_status_timeseries,
+        "impact_severity_timeseries": scenario.impact_severity_timeseries,
+        "strategy_effectiveness_summary": scenario.strategy_effectiveness_summary,
     }
     for table_name, rows in extra_tables.items():
         exports[table_name] = _write_table_pair(scenario_root, table_name, rows)
@@ -110,6 +122,14 @@ def _export_default_tables(root: Path, scenario: ScenarioExportPayload) -> dict[
         "recovery_comparison": scenario.recovery_comparison,
         "monthly_recovery_comparison": scenario.monthly_recovery_comparison,
         "continuous_interruption_comparison": scenario.continuous_interruption_comparison,
+        "interruption_seed_event_log": scenario.interruption_seed_event_log,
+        "propagation_edge_event_log": scenario.propagation_edge_event_log,
+        "node_state_transition_log": scenario.node_state_transition_log,
+        "recovery_execution_event_log": scenario.recovery_execution_event_log,
+        "propagation_episode_summary": scenario.propagation_episode_summary,
+        "node_status_timeseries": scenario.node_status_timeseries,
+        "impact_severity_timeseries": scenario.impact_severity_timeseries,
+        "strategy_effectiveness_summary": scenario.strategy_effectiveness_summary,
     }
     for table_name, rows in strategy_tables.items():
         exports[table_name] = _write_table_pair(default_root, table_name, rows)
@@ -162,16 +182,7 @@ def _export_web(
 
 
 def _export_figures(root: Path, bundle: StudyResultBundle) -> dict:
-    dashboard_root = root / "dashboard"
-    scenario_root = root / "scenarios"
-    placeholder_manifest = {
-        "status": "reserved_for_static_figures",
-        "default_scenario_key": bundle.default_scenario_key,
-        "dashboard_root": str(dashboard_root),
-        "scenario_root": str(scenario_root),
-    }
-    _dump_json(root / "manifest.json", placeholder_manifest)
-    return placeholder_manifest
+    return export_plot_report(root, bundle)
 
 
 def build_result_bundle(
@@ -211,7 +222,7 @@ def export_results(
     results_root = output_root or FIXED_RESULTS_ROOT
     tables_root = results_root / "中断tables"
     web_root = results_root / "中断web"
-    figures_root = results_root / "中断figures"
+    figures_root = results_root / "plot_figure"
 
     tables_manifest = {
         "default_scenario_key": bundle.default_scenario_key,

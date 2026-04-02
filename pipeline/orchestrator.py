@@ -48,6 +48,7 @@ def build_monthly_dataset_payload(
     allow_recovery_actions: bool = True,
     supplier_mode: str = "supply",
     node_scope: str = "critical",
+    recovery_profile_key: str = "post_event_continuous_replenishment",
     critical_supplier_ids: set[str] | None = None,
     critical_material_ids: set[str] | None = None,
     scenario_tuning: dict | None = None,
@@ -65,6 +66,7 @@ def build_monthly_dataset_payload(
         node_scope=node_scope,
         supplier_mode=supplier_mode,
         allow_recovery_actions=allow_recovery_actions,
+        recovery_profile_key=recovery_profile_key,
     )
 
     material_monthly_rows, recovery_rows, _material_lookup, supplier_supply_rows = run_material_recognition(
@@ -104,6 +106,7 @@ def build_monthly_dataset_payload(
             "allow_recovery_actions": allow_recovery_actions,
             "supplier_mode": supplier_mode,
             "node_scope": node_scope,
+            "recovery_profile_key": recovery_profile_key,
             "critical_supplier_flag_source": static_context.supplier_critical_flag_source,
             "month_labels": plan_context.month_labels,
             "history_month_labels": plan_context.month_labels[:6],
@@ -138,6 +141,7 @@ def run_study_scenarios(input_data: dict) -> dict:
                 allow_recovery_actions=False,
                 supplier_mode=supplier_mode,
                 node_scope=node_scope,
+                recovery_profile_key="none",
                 critical_supplier_ids=bundle.critical_supplier_ids,
                 critical_material_ids=bundle.critical_material_ids,
                 scenario_tuning=bundle.scenario_tuning,
@@ -147,6 +151,7 @@ def run_study_scenarios(input_data: dict) -> dict:
                 allow_recovery_actions=True,
                 supplier_mode=supplier_mode,
                 node_scope=node_scope,
+                recovery_profile_key="post_event_continuous_replenishment",
                 critical_supplier_ids=bundle.critical_supplier_ids,
                 critical_material_ids=bundle.critical_material_ids,
                 scenario_tuning=bundle.scenario_tuning,
@@ -195,7 +200,10 @@ def run_study_scenarios(input_data: dict) -> dict:
                     "Scenario_Key": config.scenario_key,
                     "Node_Scope": node_scope,
                     "Supplier_Mode": supplier_mode,
-                    "Recovery_Strategy": resolve_strategy_type(node_scope),
+                    "Recovery_Strategy": resolve_strategy_type(
+                        node_scope,
+                        "post_event_continuous_replenishment",
+                    ),
                     "Baseline_Material_Interrupted_Rows": forecast_summary[
                         "baseline_material_interruption_rows"
                     ],

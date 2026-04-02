@@ -62,6 +62,8 @@ class Study04ResponseRecovery(BaseStudy):
             "response_playbooks": output_data["response_playbooks"],
             "recovery_plans": output_data["recovery_plans"],
             "recovery_comparison": simulation_data["recovery_comparison"],
+            "strategy_effectiveness_summary": simulation_data.get("strategy_effectiveness_summary", []),
+            "scenario_strategy_effectiveness": simulation_data.get("scenario_strategy_effectiveness", {}),
         }
 
     def build_summary(
@@ -73,11 +75,19 @@ class Study04ResponseRecovery(BaseStudy):
     ) -> str:
         scenario_key = output_data["default_scenario_key"]
         summary = simulation_data.get("scenario_recovery_summaries", {}).get(scenario_key, {})
+        strategy_effectiveness = (
+            simulation_data.get("strategy_effectiveness_summary", [{}])[0]
+            if simulation_data.get("strategy_effectiveness_summary")
+            else {}
+        )
         return (
             f"Study 04 completed for default scenario `{scenario_key}` with forecast material "
             f"interruptions {summary.get('forecast_material_interruption_rows_baseline', 0)} -> "
             f"{summary.get('forecast_material_interruption_rows_strategy', 0)} and supplier "
             f"interruptions {summary.get('forecast_supplier_interruption_rows_baseline', 0)} -> "
             f"{summary.get('forecast_supplier_interruption_rows_strategy', 0)}. "
-            "Scenario dashboard and per-scenario network visualizations exported."
+            f"Propagation duration(months) "
+            f"{strategy_effectiveness.get('Baseline_Propagation_Duration_Months', 0)} -> "
+            f"{strategy_effectiveness.get('Strategy_Propagation_Duration_Months', 0)}. "
+            "Scenario dashboard, research comparison tables, and per-scenario network visualizations exported."
         )

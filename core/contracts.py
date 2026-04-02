@@ -14,6 +14,7 @@ class ScenarioConfig:
     node_scope: str
     supplier_mode: str
     allow_recovery_actions: bool
+    recovery_profile_key: str = "post_event_continuous_replenishment"
 
 
 @dataclass(frozen=True)
@@ -86,6 +87,14 @@ class ScenarioExportPayload:
     network_visualization_payload: dict
     response_playbooks: list[dict]
     recovery_plans: list[dict]
+    interruption_seed_event_log: list[dict]
+    propagation_edge_event_log: list[dict]
+    node_state_transition_log: list[dict]
+    recovery_execution_event_log: list[dict]
+    propagation_episode_summary: list[dict]
+    node_status_timeseries: list[dict]
+    impact_severity_timeseries: list[dict]
+    strategy_effectiveness_summary: list[dict]
 
 
 @dataclass
@@ -96,4 +105,3 @@ class StudyResultBundle:
     scenarios: dict[str, ScenarioExportPayload]
     ui_summary: dict
     figures_manifest: dict = field(default_factory=dict)
-

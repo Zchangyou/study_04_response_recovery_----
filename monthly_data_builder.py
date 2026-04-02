@@ -637,6 +637,7 @@ def simulate_material_monthly_state(
     critical_suppliers: set[str] | None = None,
     supplier_critical_flag_source: str = "",
     material_suppliers_by_material: dict[str, list[str]] | None = None,
+    recovery_profile_key: str = "post_event_continuous_replenishment",
 ) -> tuple[list[dict], list[dict], dict[int, dict[str, dict]], list[dict]]:
     shock_lookup = {
         (shock["material_id"], shock["month_index"]): shock
@@ -656,6 +657,38 @@ def simulate_material_monthly_state(
     recovery_rows: list[dict] = []
     supplier_supply_rows: list[dict] = []
     row_lookup_by_month: dict[int, dict[str, dict]] = defaultdict(dict)
+
+    if allow_recovery_actions:
+        try:
+            from xd_supply_chain.studies.study_04_response_recovery.engine.recovery import (
+                build_prevention_actions,
+                plan_in_event_actions,
+                plan_recovery_actions,
+            )
+        except ImportError:
+            from engine.recovery import (
+                build_prevention_actions,
+                plan_in_event_actions,
+                plan_recovery_actions,
+            )
+
+        prevention_qty, prevention_rows = build_prevention_actions(
+            month_labels=month_labels,
+            material_ids=material_ids,
+            materials_by_id=materials_by_id,
+            monthly_planned_demand_by_material=monthly_planned_demand_by_material,
+            node_scope=node_scope,
+            supplier_mode=supplier_mode,
+            material_suppliers_by_material=material_suppliers_by_material,
+            recovery_profile_key=recovery_profile_key,
+        )
+        for recovery_key, recovery_qty in prevention_qty.items():
+            scheduled_recovery_qty[recovery_key] += recovery_qty
+        recovery_rows.extend(prevention_rows)
+    else:
+        build_prevention_actions = None
+        plan_in_event_actions = None
+        plan_recovery_actions = None
 
     for month_index in range(1, TOTAL_MONTHS + 1):
         previous_interrupted = interrupted_by_month.get(month_index - 1, set())
@@ -701,10 +734,19 @@ def simulate_material_monthly_state(
 
             if is_window_active:
                 planned_production_qty = 0
-                actual_output_qty = 0
-                trigger_reason = "continuing_interruption_window"
+                effective_available_qty = inventory_begin_qty + recovery_effective_qty
+                actual_output_qty = min(planned_demand_qty, effective_available_qty)
+                balance_qty = effective_available_qty - planned_demand_qty
+                if actual_output_qty == 0:
+                    final_status = "interrupted"
+                    trigger_reason = "continuing_interruption_window"
+                elif balance_qty < 0:
+                    final_status = "affected"
+                    trigger_reason = "recovery_support_under_active_interruption_window"
+                else:
+                    final_status = "normal"
+                    trigger_reason = "recovery_bridged_active_interruption_window"
                 is_new_interruption = 0
-                final_status = "interrupted"
             else:
                 if shock:
                     planned_production_qty = 0
@@ -726,8 +768,35 @@ def simulate_material_monthly_state(
                     and interrupted_producing_supplier_count == len(producing_supplier_ids)
                 ):
                     severe_shortage = True
+                emergency_response_active = False
+                if allow_recovery_actions and plan_in_event_actions is not None:
+                    emergency_qty, emergency_rows = plan_in_event_actions(
+                        month_index=month_index,
+                        month_labels=month_labels,
+                        material_id=material_id,
+                        node_scope=node_scope,
+                        supplier_mode=supplier_mode,
+                        planned_demand_qty=planned_demand_qty,
+                        effective_available_qty=effective_available_qty,
+                        is_scope_target=is_scope_target,
+                        has_shortage_signal=(
+                            shock is not None
+                            or effective_available_qty < planned_demand_qty
+                            or upstream_interrupted_count > 0
+                            or interrupted_producing_supplier_count > 0
+                        ),
+                        material_suppliers_by_material=material_suppliers_by_material,
+                        recovery_profile_key=recovery_profile_key,
+                    )
+                    if emergency_qty > 0:
+                        recovery_effective_qty += emergency_qty
+                        recovery_rows.extend(emergency_rows)
+                        emergency_response_active = True
+                        effective_available_qty = (
+                            inventory_begin_qty + planned_production_qty + recovery_effective_qty
+                        )
                 actual_output_qty = 0
-                if not severe_shortage and effective_available_qty > 0:
+                if (not severe_shortage or emergency_response_active) and effective_available_qty > 0:
                     actual_output_qty = min(
                         planned_demand_qty,
                         effective_available_qty,
@@ -841,13 +910,6 @@ def simulate_material_monthly_state(
                 and is_new_interruption == 1
                 and HISTORY_MONTHS < month_index < TOTAL_MONTHS
             ):
-                try:
-                    from xd_supply_chain.studies.study_04_response_recovery.engine.recovery import (
-                        plan_recovery_actions,
-                    )
-                except ImportError:
-                    from engine.recovery import plan_recovery_actions
-
                 planned_recovery_qty, planned_recovery_rows = plan_recovery_actions(
                     month_index=month_index,
                     month_labels=month_labels,
@@ -858,6 +920,7 @@ def simulate_material_monthly_state(
                     materials_by_id=materials_by_id,
                     monthly_planned_demand_by_material=monthly_planned_demand_by_material,
                     material_suppliers_by_material=material_suppliers_by_material,
+                    recovery_profile_key=recovery_profile_key,
                 )
                 for recovery_key, recovery_qty in planned_recovery_qty.items():
                     scheduled_recovery_qty[recovery_key] += recovery_qty

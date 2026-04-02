@@ -40,6 +40,7 @@ def run_material_recognition(
         critical_suppliers=static_context.critical_suppliers,
         supplier_critical_flag_source=static_context.supplier_critical_flag_source,
         material_suppliers_by_material=static_context.material_suppliers_by_material,
+        recovery_profile_key=config.recovery_profile_key,
     )
 
 

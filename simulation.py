@@ -227,6 +227,7 @@ class ResponseRecoverySimulator:
         scenario_monthly_comparison_rows: dict[str, list[dict]] = {}
         scenario_continuous_rows: dict[str, list[dict]] = {}
         scenario_recovery_rows: dict[str, list[dict]] = {}
+        scenario_research_tables: dict[str, dict[str, list[dict]]] = {}
         matrix_rows: list[dict] = []
         scenario_export_payloads: dict[str, ScenarioExportPayload] = {}
         strategy_matrix_lookup = {
@@ -240,6 +241,7 @@ class ResponseRecoverySimulator:
                 scenario_result=scenario_result,
                 strategy_matrix_row=strategy_matrix_lookup[scenario_key],
                 response_target_hours=response_target_hours,
+                source_tables=input_data["source_tables"],
             )
             visualization_payload = build_network_visualization_payload(
                 source_tables=input_data["source_tables"],
@@ -263,6 +265,16 @@ class ResponseRecoverySimulator:
                 network_visualization_payload=visualization_payload,
                 response_playbooks=scenario_model.get("response_playbooks", []),
                 recovery_plans=scenario_model.get("recovery_plans", []),
+                interruption_seed_event_log=comparison_artifacts["interruption_seed_event_log"],
+                propagation_edge_event_log=comparison_artifacts["propagation_edge_event_log"],
+                node_state_transition_log=comparison_artifacts["node_state_transition_log"],
+                recovery_execution_event_log=comparison_artifacts["recovery_execution_event_log"],
+                propagation_episode_summary=comparison_artifacts["propagation_episode_summary"],
+                node_status_timeseries=comparison_artifacts["node_status_timeseries"],
+                impact_severity_timeseries=comparison_artifacts["impact_severity_timeseries"],
+                strategy_effectiveness_summary=comparison_artifacts[
+                    "strategy_effectiveness_summary"
+                ],
             )
             scenario_summaries[scenario_key] = comparison_artifacts["scenario_summary"]
             scenario_monthly_comparison_rows[scenario_key] = comparison_artifacts[
@@ -272,6 +284,20 @@ class ResponseRecoverySimulator:
                 "continuous_interruption_comparison"
             ]
             scenario_recovery_rows[scenario_key] = comparison_artifacts["recovery_comparison"]
+            scenario_research_tables[scenario_key] = {
+                "interruption_seed_event_log": comparison_artifacts["interruption_seed_event_log"],
+                "propagation_edge_event_log": comparison_artifacts["propagation_edge_event_log"],
+                "node_state_transition_log": comparison_artifacts["node_state_transition_log"],
+                "recovery_execution_event_log": comparison_artifacts["recovery_execution_event_log"],
+                "propagation_episode_summary": comparison_artifacts[
+                    "propagation_episode_summary"
+                ],
+                "node_status_timeseries": comparison_artifacts["node_status_timeseries"],
+                "impact_severity_timeseries": comparison_artifacts["impact_severity_timeseries"],
+                "strategy_effectiveness_summary": comparison_artifacts[
+                    "strategy_effectiveness_summary"
+                ],
+            }
             matrix_rows.append(comparison_artifacts["matrix_row"])
 
         dashboard_payload = build_dashboard_visualization_payload(
@@ -279,6 +305,7 @@ class ResponseRecoverySimulator:
             scenario_monthly_comparison_rows=scenario_monthly_comparison_rows,
             scenario_continuous_rows=scenario_continuous_rows,
             scenario_strategy_matrix=matrix_rows,
+            scenario_research_tables=scenario_research_tables,
             default_scenario_key=default_scenario_key,
         )
         result_bundle = build_result_bundle(
@@ -308,6 +335,13 @@ class ResponseRecoverySimulator:
             "recovery_comparison": scenario_recovery_rows[default_scenario_key],
             "recovery_comparison_summary": scenario_summaries[default_scenario_key],
             "scenario_recovery_summaries": scenario_summaries,
+            "strategy_effectiveness_summary": scenario_research_tables[default_scenario_key][
+                "strategy_effectiveness_summary"
+            ],
+            "scenario_strategy_effectiveness": {
+                scenario_key: tables["strategy_effectiveness_summary"]
+                for scenario_key, tables in scenario_research_tables.items()
+            },
             "fixed_results_manifest": fixed_manifest,
             "export_manifest": export_manifest,
         }

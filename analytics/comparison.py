@@ -7,11 +7,15 @@ try:
         HISTORY_MONTHS,
         TOTAL_MONTHS,
     )
+    from xd_supply_chain.studies.study_04_response_recovery.analytics.research import (
+        build_research_artifacts,
+    )
     from xd_supply_chain.studies.study_04_response_recovery.engine.propagation import (
         active_supplier_rows,
     )
 except ImportError:
     from monthly_data_builder import HISTORY_MONTHS, TOTAL_MONTHS
+    from analytics.research import build_research_artifacts
     from engine.propagation import active_supplier_rows
 
 
@@ -215,6 +219,7 @@ def build_scenario_simulation_artifacts(
     scenario_result: dict,
     strategy_matrix_row: dict,
     response_target_hours: int,
+    source_tables: dict[str, list[dict]],
 ) -> dict:
     baseline_payload = scenario_result["baseline_payload"]
     strategy_payload = scenario_result["strategy_payload"]
@@ -401,10 +406,18 @@ def build_scenario_simulation_artifacts(
         "Max_Continuous_Interrupted_Months_Baseline": max_baseline_continuous,
         "Max_Continuous_Interrupted_Months_Strategy": max_strategy_continuous,
     }
+    research_artifacts = build_research_artifacts(
+        scenario_key=scenario_key,
+        strategy_type=strategy_matrix_row.get("Recovery_Strategy", ""),
+        source_tables=source_tables,
+        baseline_payload=baseline_payload,
+        strategy_payload=strategy_payload,
+    )
     return {
         "monthly_recovery_comparison": monthly_recovery_comparison,
         "continuous_interruption_comparison": continuous_comparison_rows,
         "recovery_comparison": recovery_comparison_rows,
         "scenario_summary": scenario_summary,
         "matrix_row": matrix_row,
+        **research_artifacts,
     }
