@@ -47,6 +47,10 @@ class Study04ResponseRecovery(BaseStudy):
                 "dashboard_html_path",
                 "",
             ),
+            "fixed_results_manifest_path": simulation_data.get("export_manifest", {}).get(
+                "fixed_results_manifest_path",
+                "",
+            ),
             "recovery_comparison_summary": simulation_data.get("recovery_comparison_summary", {}),
             "scenario_recovery_summaries": simulation_data.get("scenario_recovery_summaries", {}),
             "forecast_interruption_summary": output_data["forecast_interruption_summary"],

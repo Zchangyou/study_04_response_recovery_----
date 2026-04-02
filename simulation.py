@@ -5,12 +5,27 @@ import json
 from collections import defaultdict
 from pathlib import Path
 
-from xd_supply_chain.studies.study_04_response_recovery.visualization import (
-    build_dashboard_visualization_html,
-    build_dashboard_visualization_payload,
-    build_network_visualization_html,
-    build_network_visualization_payload,
-)
+try:
+    from xd_supply_chain.studies.study_04_response_recovery.analytics.comparison import (
+        build_scenario_simulation_artifacts,
+    )
+    from xd_supply_chain.studies.study_04_response_recovery.core.contracts import (
+        FIXED_RESULTS_ROOT,
+        ScenarioExportPayload,
+    )
+    from xd_supply_chain.studies.study_04_response_recovery.storage.result_store import (
+        build_result_bundle,
+        export_results,
+    )
+    from xd_supply_chain.studies.study_04_response_recovery.visualization import (
+        build_dashboard_visualization_payload,
+        build_network_visualization_payload,
+    )
+except ImportError:
+    from analytics.comparison import build_scenario_simulation_artifacts
+    from core.contracts import FIXED_RESULTS_ROOT, ScenarioExportPayload
+    from storage.result_store import build_result_bundle, export_results
+    from visualization import build_dashboard_visualization_payload, build_network_visualization_payload
 
 
 def _dump_json(path: Path, payload: object) -> None:
@@ -207,353 +222,57 @@ class ResponseRecoverySimulator:
     ) -> dict:
         response_target_hours = input_data["response_target_hours"]
         study_root = Path(input_data["study_root"])
-        export_root = study_root
-        sample_root = study_root / "sample_data_12m"
         default_scenario_key = intermediate_data["default_scenario_key"]
-        scenario_manifests: dict[str, dict] = {}
         scenario_summaries: dict[str, dict] = {}
         scenario_monthly_comparison_rows: dict[str, list[dict]] = {}
         scenario_continuous_rows: dict[str, list[dict]] = {}
         scenario_recovery_rows: dict[str, list[dict]] = {}
         matrix_rows: list[dict] = []
+        scenario_export_payloads: dict[str, ScenarioExportPayload] = {}
+        strategy_matrix_lookup = {
+            row["Scenario_Key"]: row for row in intermediate_data["scenario_strategy_matrix"]
+        }
+        scenario_models = output_data.get("scenario_models", {})
 
         for scenario_key, scenario_result in intermediate_data["scenario_results"].items():
-            baseline_payload = scenario_result["baseline_payload"]
-            strategy_payload = scenario_result["strategy_payload"]
-            supplier_mode = scenario_result["supplier_mode"]
-            node_scope = scenario_result["node_scope"]
-            baseline_supplier_rows = _active_supplier_rows(baseline_payload)
-            strategy_supplier_rows = _active_supplier_rows(strategy_payload)
-
-            baseline_material_counts = _monthly_interrupted_counts(
-                baseline_payload["material_monthly_state"],
-                "Material_ID",
+            comparison_artifacts = build_scenario_simulation_artifacts(
+                scenario_key=scenario_key,
+                scenario_result=scenario_result,
+                strategy_matrix_row=strategy_matrix_lookup[scenario_key],
+                response_target_hours=response_target_hours,
             )
-            strategy_material_counts = _monthly_interrupted_counts(
-                strategy_payload["material_monthly_state"],
-                "Material_ID",
-            )
-            baseline_supplier_counts = _monthly_interrupted_counts(
-                baseline_supplier_rows,
-                "Supplier_ID",
-            )
-            strategy_supplier_counts = _monthly_interrupted_counts(
-                strategy_supplier_rows,
-                "Supplier_ID",
-            )
-            baseline_unmet_demand = _monthly_metric_sum(
-                baseline_payload["material_monthly_state"],
-                "Unmet_Demand_Qty",
-            )
-            strategy_unmet_demand = _monthly_metric_sum(
-                strategy_payload["material_monthly_state"],
-                "Unmet_Demand_Qty",
-            )
-            baseline_end_inventory = _monthly_metric_sum(
-                baseline_payload["material_monthly_state"],
-                "Inventory_End_Qty",
-            )
-            strategy_end_inventory = _monthly_metric_sum(
-                strategy_payload["material_monthly_state"],
-                "Inventory_End_Qty",
-            )
-            baseline_scope_counts = _monthly_scope_counts(
-                baseline_payload["material_monthly_state"],
-                baseline_supplier_rows,
-            )
-            strategy_scope_counts = _monthly_scope_counts(
-                strategy_payload["material_monthly_state"],
-                strategy_supplier_rows,
-            )
-            continuous_comparison_rows = _build_continuous_comparison_rows(
-                baseline_payload["material_monthly_state"],
-                strategy_payload["material_monthly_state"],
-                baseline_supplier_rows,
-                strategy_supplier_rows,
-                scenario_key,
-                node_scope,
-                supplier_mode,
-            )
-
-            monthly_recovery_comparison = []
-            for month_index in range(7, 13):
-                baseline_unmet_demand_qty = baseline_unmet_demand.get(month_index, 0.0)
-                strategy_unmet_demand_qty = strategy_unmet_demand.get(month_index, 0.0)
-                baseline_end_inventory_qty = baseline_end_inventory.get(month_index, 0.0)
-                strategy_end_inventory_qty = strategy_end_inventory.get(month_index, 0.0)
-                baseline_scope = baseline_scope_counts.get(month_index, {})
-                strategy_scope = strategy_scope_counts.get(month_index, {})
-                monthly_recovery_comparison.append(
-                    {
-                        "Scenario_Key": scenario_key,
-                        "Node_Scope": node_scope,
-                        "Supplier_Mode": supplier_mode,
-                        "Month_Index": month_index,
-                        "Month_Label": strategy_payload["metadata"]["month_labels"][month_index - 1],
-                        "Baseline_Material_Interrupted_Count": baseline_material_counts.get(
-                            month_index,
-                            0,
-                        ),
-                        "Strategy_Material_Interrupted_Count": strategy_material_counts.get(
-                            month_index,
-                            0,
-                        ),
-                        "Baseline_Supplier_Interrupted_Count": baseline_supplier_counts.get(
-                            month_index,
-                            0,
-                        ),
-                        "Strategy_Supplier_Interrupted_Count": strategy_supplier_counts.get(
-                            month_index,
-                            0,
-                        ),
-                        "Baseline_Scope_Node_Count": baseline_scope.get("Scope_Node_Count", 0),
-                        "Strategy_Scope_Node_Count": strategy_scope.get("Scope_Node_Count", 0),
-                        "Recovered_Scope_Node_Count": baseline_scope.get("Scope_Node_Count", 0)
-                        - strategy_scope.get("Scope_Node_Count", 0),
-                        "Baseline_Unmet_Demand_Qty": baseline_unmet_demand_qty,
-                        "Strategy_Unmet_Demand_Qty": strategy_unmet_demand_qty,
-                        "Recovered_Unmet_Demand_Qty": baseline_unmet_demand_qty
-                        - strategy_unmet_demand_qty,
-                        "Baseline_End_Inventory_Qty": baseline_end_inventory_qty,
-                        "Strategy_End_Inventory_Qty": strategy_end_inventory_qty,
-                        "Recovered_End_Inventory_Qty": strategy_end_inventory_qty
-                        - baseline_end_inventory_qty,
-                    }
-                )
-
-            recovery_comparison_rows = []
-            for row in monthly_recovery_comparison:
-                baseline_load = (
-                    row["Baseline_Material_Interrupted_Count"]
-                    + row["Baseline_Supplier_Interrupted_Count"]
-                )
-                strategy_load = (
-                    row["Strategy_Material_Interrupted_Count"]
-                    + row["Strategy_Supplier_Interrupted_Count"]
-                )
-                sequential_recovery_hours = baseline_load * response_target_hours
-                priority_recovery_hours = strategy_load * response_target_hours
-                recovery_comparison_rows.append(
-                    {
-                        "scenario_id": f"{scenario_key}_forecast_m{row['Month_Index']:02d}",
-                        "scenario_key": scenario_key,
-                        "month_index": row["Month_Index"],
-                        "sequential_recovery_hours": sequential_recovery_hours,
-                        "priority_recovery_hours": priority_recovery_hours,
-                        "time_saved_hours": sequential_recovery_hours - priority_recovery_hours,
-                        "baseline_scope_node_count": row["Baseline_Scope_Node_Count"],
-                        "strategy_scope_node_count": row["Strategy_Scope_Node_Count"],
-                        "recovered_scope_node_count": row["Recovered_Scope_Node_Count"],
-                        "baseline_unmet_demand_qty": row["Baseline_Unmet_Demand_Qty"],
-                        "strategy_unmet_demand_qty": row["Strategy_Unmet_Demand_Qty"],
-                        "recovered_unmet_demand_qty": row["Recovered_Unmet_Demand_Qty"],
-                        "baseline_end_inventory_qty": row["Baseline_End_Inventory_Qty"],
-                        "strategy_end_inventory_qty": row["Strategy_End_Inventory_Qty"],
-                        "recovered_end_inventory_qty": row["Recovered_End_Inventory_Qty"],
-                    }
-                )
-
-            scenario_root = export_root / scenario_key
-            baseline_root = scenario_root / "baseline"
-            strategy_root = scenario_root / "strategy"
-            baseline_tables = {
-                "material_monthly_state": baseline_payload["material_monthly_state"],
-                "supplier_monthly_supply_state": baseline_payload["supplier_monthly_supply_state"],
-                "supplier_demand_edge_monthly_state": baseline_payload[
-                    "supplier_demand_edge_monthly_state"
-                ],
-                "supplier_monthly_demand_state": baseline_payload["supplier_monthly_demand_state"],
-                "scenario_seed_summary": baseline_payload["scenario_seed_summary"],
-            }
-            strategy_tables = {
-                "material_monthly_state": strategy_payload["material_monthly_state"],
-                "supplier_monthly_supply_state": strategy_payload["supplier_monthly_supply_state"],
-                "supplier_demand_edge_monthly_state": strategy_payload[
-                    "supplier_demand_edge_monthly_state"
-                ],
-                "supplier_monthly_demand_state": strategy_payload["supplier_monthly_demand_state"],
-                "recovery_actions": strategy_payload["recovery_actions"],
-                "scenario_seed_summary": strategy_payload["scenario_seed_summary"],
-            }
-            for table_name, rows in baseline_tables.items():
-                _dump_json(baseline_root / f"{table_name}.json", rows)
-                _dump_csv(baseline_root / f"{table_name}.csv", rows)
-            for table_name, rows in strategy_tables.items():
-                _dump_json(strategy_root / f"{table_name}.json", rows)
-                _dump_csv(strategy_root / f"{table_name}.csv", rows)
-
-            _dump_json(
-                scenario_root / "monthly_recovery_comparison.json",
-                monthly_recovery_comparison,
-            )
-            _dump_csv(
-                scenario_root / "monthly_recovery_comparison.csv",
-                monthly_recovery_comparison,
-            )
-            _dump_json(
-                scenario_root / "continuous_interruption_comparison.json",
-                continuous_comparison_rows,
-            )
-            _dump_csv(
-                scenario_root / "continuous_interruption_comparison.csv",
-                continuous_comparison_rows,
-            )
-
             visualization_payload = build_network_visualization_payload(
                 source_tables=input_data["source_tables"],
-                baseline_payload=baseline_payload,
-                strategy_payload=strategy_payload,
-                monthly_recovery_comparison=monthly_recovery_comparison,
+                baseline_payload=scenario_result["baseline_payload"],
+                strategy_payload=scenario_result["strategy_payload"],
+                monthly_recovery_comparison=comparison_artifacts["monthly_recovery_comparison"],
             )
-            network_visualization_json_path = scenario_root / "network_visualization.json"
-            network_visualization_html_path = scenario_root / "network_visualization.html"
-            _dump_json(network_visualization_json_path, visualization_payload)
-            network_visualization_html_path.write_text(
-                build_network_visualization_html(visualization_payload),
-                encoding="utf-8",
+            scenario_model = scenario_models.get(scenario_key, {})
+            scenario_export_payloads[scenario_key] = ScenarioExportPayload(
+                scenario_key=scenario_key,
+                node_scope=scenario_result["node_scope"],
+                supplier_mode=scenario_result["supplier_mode"],
+                baseline_payload=scenario_result["baseline_payload"],
+                strategy_payload=scenario_result["strategy_payload"],
+                monthly_recovery_comparison=comparison_artifacts["monthly_recovery_comparison"],
+                continuous_interruption_comparison=comparison_artifacts[
+                    "continuous_interruption_comparison"
+                ],
+                recovery_comparison=comparison_artifacts["recovery_comparison"],
+                scenario_summary=comparison_artifacts["scenario_summary"],
+                network_visualization_payload=visualization_payload,
+                response_playbooks=scenario_model.get("response_playbooks", []),
+                recovery_plans=scenario_model.get("recovery_plans", []),
             )
-            if scenario_key == default_scenario_key:
-                sample_baseline_root = sample_root / "baseline"
-                sample_strategy_root = sample_root / "strategy"
-                for table_name, rows in baseline_tables.items():
-                    _dump_json(sample_baseline_root / f"{table_name}.json", rows)
-                    _dump_csv(sample_baseline_root / f"{table_name}.csv", rows)
-                for table_name, rows in strategy_tables.items():
-                    _dump_json(sample_strategy_root / f"{table_name}.json", rows)
-                    _dump_csv(sample_strategy_root / f"{table_name}.csv", rows)
-                _dump_json(
-                    sample_root / "monthly_recovery_comparison.json",
-                    monthly_recovery_comparison,
-                )
-                _dump_csv(
-                    sample_root / "monthly_recovery_comparison.csv",
-                    monthly_recovery_comparison,
-                )
-                _dump_json(
-                    sample_root / "continuous_interruption_comparison.json",
-                    continuous_comparison_rows,
-                )
-                _dump_csv(
-                    sample_root / "continuous_interruption_comparison.csv",
-                    continuous_comparison_rows,
-                )
-                _dump_json(sample_root / "network_visualization.json", visualization_payload)
-                (sample_root / "network_visualization.html").write_text(
-                    build_network_visualization_html(visualization_payload),
-                    encoding="utf-8",
-                )
-                _dump_json(
-                    sample_root / "sample_data_manifest.json",
-                    {
-                        "default_scenario_key": default_scenario_key,
-                        "sample_root": str(sample_root),
-                        "baseline_root": str(sample_baseline_root),
-                        "strategy_root": str(sample_strategy_root),
-                        "network_visualization_html_path": str(
-                            sample_root / "network_visualization.html"
-                        ),
-                    },
-                )
-
-            forecast_unmet_demand_qty_baseline = sum(
-                row["Baseline_Unmet_Demand_Qty"] for row in monthly_recovery_comparison
-            )
-            forecast_unmet_demand_qty_strategy = sum(
-                row["Strategy_Unmet_Demand_Qty"] for row in monthly_recovery_comparison
-            )
-            forecast_end_inventory_qty_baseline = sum(
-                row["Baseline_End_Inventory_Qty"] for row in monthly_recovery_comparison
-            )
-            forecast_end_inventory_qty_strategy = sum(
-                row["Strategy_End_Inventory_Qty"] for row in monthly_recovery_comparison
-            )
-            forecast_scope_node_count_baseline = sum(
-                row["Baseline_Scope_Node_Count"] for row in monthly_recovery_comparison
-            )
-            forecast_scope_node_count_strategy = sum(
-                row["Strategy_Scope_Node_Count"] for row in monthly_recovery_comparison
-            )
-            max_baseline_continuous = max(
-                (
-                    row["Baseline_Max_Continuous_Interrupted_Months"]
-                    for row in continuous_comparison_rows
-                ),
-                default=0,
-            )
-            max_strategy_continuous = max(
-                (
-                    row["Strategy_Max_Continuous_Interrupted_Months"]
-                    for row in continuous_comparison_rows
-                ),
-                default=0,
-            )
-            scenario_summary = {
-                "scenario_key": scenario_key,
-                "node_scope": node_scope,
-                "supplier_mode": supplier_mode,
-                "forecast_material_interruption_rows_baseline": scenario_result[
-                    "forecast_interruption_summary"
-                ]["baseline_material_interruption_rows"],
-                "forecast_material_interruption_rows_strategy": scenario_result[
-                    "forecast_interruption_summary"
-                ]["strategy_material_interruption_rows"],
-                "forecast_supplier_interruption_rows_baseline": scenario_result[
-                    "forecast_interruption_summary"
-                ]["baseline_supplier_interruption_rows"],
-                "forecast_supplier_interruption_rows_strategy": scenario_result[
-                    "forecast_interruption_summary"
-                ]["strategy_supplier_interruption_rows"],
-                "forecast_scope_node_count_baseline": forecast_scope_node_count_baseline,
-                "forecast_scope_node_count_strategy": forecast_scope_node_count_strategy,
-                "forecast_recovered_scope_node_count": forecast_scope_node_count_baseline
-                - forecast_scope_node_count_strategy,
-                "forecast_unmet_demand_qty_baseline": forecast_unmet_demand_qty_baseline,
-                "forecast_unmet_demand_qty_strategy": forecast_unmet_demand_qty_strategy,
-                "forecast_recovered_unmet_demand_qty": forecast_unmet_demand_qty_baseline
-                - forecast_unmet_demand_qty_strategy,
-                "forecast_end_inventory_qty_baseline": forecast_end_inventory_qty_baseline,
-                "forecast_end_inventory_qty_strategy": forecast_end_inventory_qty_strategy,
-                "forecast_recovered_end_inventory_qty": forecast_end_inventory_qty_strategy
-                - forecast_end_inventory_qty_baseline,
-                "max_continuous_interrupted_months_baseline": max_baseline_continuous,
-                "max_continuous_interrupted_months_strategy": max_strategy_continuous,
-            }
-            scenario_manifests[scenario_key] = {
-                "scenario_root": str(scenario_root),
-                "baseline_root": str(baseline_root),
-                "strategy_root": str(strategy_root),
-                "comparison_json_path": str(scenario_root / "monthly_recovery_comparison.json"),
-                "comparison_csv_path": str(scenario_root / "monthly_recovery_comparison.csv"),
-                "continuous_comparison_json_path": str(
-                    scenario_root / "continuous_interruption_comparison.json"
-                ),
-                "continuous_comparison_csv_path": str(
-                    scenario_root / "continuous_interruption_comparison.csv"
-                ),
-                "network_visualization_json_path": str(network_visualization_json_path),
-                "network_visualization_html_path": str(network_visualization_html_path),
-            }
-            scenario_summaries[scenario_key] = scenario_summary
-            scenario_monthly_comparison_rows[scenario_key] = monthly_recovery_comparison
-            scenario_continuous_rows[scenario_key] = continuous_comparison_rows
-            scenario_recovery_rows[scenario_key] = recovery_comparison_rows
-            matrix_rows.append(
-                {
-                    **next(
-                        row
-                        for row in intermediate_data["scenario_strategy_matrix"]
-                        if row["Scenario_Key"] == scenario_key
-                    ),
-                    "Forecast_Scope_Node_Count_Baseline": forecast_scope_node_count_baseline,
-                    "Forecast_Scope_Node_Count_Strategy": forecast_scope_node_count_strategy,
-                    "Forecast_Unmet_Demand_Qty_Baseline": forecast_unmet_demand_qty_baseline,
-                    "Forecast_Unmet_Demand_Qty_Strategy": forecast_unmet_demand_qty_strategy,
-                    "Forecast_End_Inventory_Qty_Baseline": forecast_end_inventory_qty_baseline,
-                    "Forecast_End_Inventory_Qty_Strategy": forecast_end_inventory_qty_strategy,
-                    "Max_Continuous_Interrupted_Months_Baseline": max_baseline_continuous,
-                    "Max_Continuous_Interrupted_Months_Strategy": max_strategy_continuous,
-                }
-            )
+            scenario_summaries[scenario_key] = comparison_artifacts["scenario_summary"]
+            scenario_monthly_comparison_rows[scenario_key] = comparison_artifacts[
+                "monthly_recovery_comparison"
+            ]
+            scenario_continuous_rows[scenario_key] = comparison_artifacts[
+                "continuous_interruption_comparison"
+            ]
+            scenario_recovery_rows[scenario_key] = comparison_artifacts["recovery_comparison"]
+            matrix_rows.append(comparison_artifacts["matrix_row"])
 
         dashboard_payload = build_dashboard_visualization_payload(
             scenario_summaries=scenario_summaries,
@@ -562,30 +281,33 @@ class ResponseRecoverySimulator:
             scenario_strategy_matrix=matrix_rows,
             default_scenario_key=default_scenario_key,
         )
-        dashboard_json_path = export_root / "scenario_dashboard.json"
-        dashboard_html_path = export_root / "scenario_dashboard.html"
-        matrix_json_path = export_root / "scenario_strategy_matrix.json"
-        matrix_csv_path = export_root / "scenario_strategy_matrix.csv"
-        _dump_json(dashboard_json_path, dashboard_payload)
-        dashboard_html_path.write_text(
-            build_dashboard_visualization_html(dashboard_payload),
-            encoding="utf-8",
+        result_bundle = build_result_bundle(
+            default_scenario_key=default_scenario_key,
+            scenario_strategy_matrix=matrix_rows,
+            dashboard_payload=dashboard_payload,
+            scenarios=scenario_export_payloads,
         )
-        _dump_json(matrix_json_path, matrix_rows)
-        _dump_csv(matrix_csv_path, matrix_rows)
+        workspace_manifest = export_results(result_bundle, study_root)
+        fixed_manifest = export_results(result_bundle, FIXED_RESULTS_ROOT)
+        export_manifest = {
+            "study_root": str(study_root),
+            "fixed_results_root": str(FIXED_RESULTS_ROOT),
+            "scenario_manifests": workspace_manifest["web"]["scenario_manifests"],
+            "dashboard_json_path": workspace_manifest["web"]["dashboard_json_path"],
+            "dashboard_html_path": workspace_manifest["web"]["dashboard_html_path"],
+            "matrix_json_path": workspace_manifest["tables"]["scenario_strategy_matrix"]["json_path"],
+            "matrix_csv_path": workspace_manifest["tables"]["scenario_strategy_matrix"]["csv_path"],
+            "tables_manifest_path": workspace_manifest["tables_manifest_path"],
+            "web_manifest_path": workspace_manifest["web_manifest_path"],
+            "figures_manifest_path": workspace_manifest["figures_manifest_path"],
+            "fixed_results_manifest_path": str(FIXED_RESULTS_ROOT / "manifest.json"),
+        }
 
         return {
             "scenario_recovery_comparison": scenario_recovery_rows,
             "recovery_comparison": scenario_recovery_rows[default_scenario_key],
             "recovery_comparison_summary": scenario_summaries[default_scenario_key],
             "scenario_recovery_summaries": scenario_summaries,
-            "export_manifest": {
-                "study_root": str(export_root),
-                "sample_root": str(sample_root),
-                "scenario_manifests": scenario_manifests,
-                "dashboard_json_path": str(dashboard_json_path),
-                "dashboard_html_path": str(dashboard_html_path),
-                "matrix_json_path": str(matrix_json_path),
-                "matrix_csv_path": str(matrix_csv_path),
-            },
+            "fixed_results_manifest": fixed_manifest,
+            "export_manifest": export_manifest,
         }

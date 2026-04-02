@@ -841,52 +841,27 @@ def simulate_material_monthly_state(
                 and is_new_interruption == 1
                 and HISTORY_MONTHS < month_index < TOTAL_MONTHS
             ):
-                if node_scope == "general":
-                    targets = [material_id]
-                    strategy_type = "strategy_a_local_replenishment"
-                else:
-                    downstream_targets = [
-                        child_material_id
-                        for child_material_id in children_by_material.get(material_id, [])
-                        if materials_by_id[child_material_id]["Is_Critical_Material"] == 1
-                    ]
-                    targets = [material_id] + downstream_targets[:2]
-                    strategy_type = "strategy_b_priority_linked_replenishment"
-                next_month_index = min(month_index + 1, TOTAL_MONTHS)
-                for index, target_material_id in enumerate(targets, start=1):
-                    target_month_demand_qty = monthly_planned_demand_by_material[target_material_id].get(
-                        next_month_index,
-                        monthly_planned_demand_by_material[target_material_id][month_index],
+                try:
+                    from xd_supply_chain.studies.study_04_response_recovery.engine.recovery import (
+                        plan_recovery_actions,
                     )
-                    planned_qty = round_qty(
-                        target_month_demand_qty
-                        * (
-                            0.28
-                            if node_scope == "general"
-                            else 0.35
-                            if index == 1
-                            else 0.2
-                        )
-                    )
-                    scheduled_recovery_qty[(month_index + 1, target_material_id)] += planned_qty
-                    recovery_rows.append(
-                        {
-                            "Decision_Month": month_index,
-                            "Effective_Month": month_index + 1,
-                            "Decision_Month_Label": month_labels[month_index - 1],
-                            "Effective_Month_Label": month_labels[month_index],
-                            "Strategy_Type": strategy_type,
-                            "Interruption_Scope": node_scope,
-                            "Supplier_Mode": supplier_mode,
-                            "Source_Material_ID": material_id,
-                            "Target_Material_ID": target_material_id,
-                            "Planned_Replenishment_Qty": planned_qty,
-                            "Linked_Supplier_IDs": ",".join(
-                                (material_suppliers_by_material or {}).get(material_id, [])
-                            ),
-                            "Timing_Rule": "decide_in_month_m_effective_in_month_m_plus_1",
-                        }
-                    )
+                except ImportError:
+                    from engine.recovery import plan_recovery_actions
+
+                planned_recovery_qty, planned_recovery_rows = plan_recovery_actions(
+                    month_index=month_index,
+                    month_labels=month_labels,
+                    material_id=material_id,
+                    node_scope=node_scope,
+                    supplier_mode=supplier_mode,
+                    children_by_material=children_by_material,
+                    materials_by_id=materials_by_id,
+                    monthly_planned_demand_by_material=monthly_planned_demand_by_material,
+                    material_suppliers_by_material=material_suppliers_by_material,
+                )
+                for recovery_key, recovery_qty in planned_recovery_qty.items():
+                    scheduled_recovery_qty[recovery_key] += recovery_qty
+                recovery_rows.extend(planned_recovery_rows)
 
         if supplier_mode != "supply":
             continue
@@ -1250,129 +1225,24 @@ def build_monthly_dataset_payload(
     critical_material_ids: set[str] | None = None,
     scenario_tuning: dict | None = None,
 ) -> dict:
-    month_labels = build_month_labels(source_tables)
-    month_index_by_key = build_month_index(month_labels)
-
-    material_rows = source_tables["Material_Summary_Table"]
-    supplier_rows = source_tables["Supplier_Summary_Table"]
-    order_rows = source_tables["Order_Table"]
-    bom_rows = source_tables["Material_BOM"]
-    supplier_network_rows = source_tables["Supplier_Network"]
-
-    (
-        material_ids,
-        materials_by_id,
-        children_by_material,
-        parents_by_material,
-        initial_inventory_by_material,
-        monthly_planned_production_by_material,
-        monthly_output_efficiency_by_material,
-        monthly_planned_demand_by_material,
-    ) = build_material_context(
-        material_rows,
-        order_rows,
-        bom_rows,
-        month_labels,
-        month_index_by_key,
-        explicit_critical_material_ids=critical_material_ids,
-    )
-    (
-        supplier_ids,
-        suppliers_by_id,
-        supplier_materials,
-        outgoing_edges,
-        critical_suppliers,
-        supplier_critical_flag_source,
-    ) = build_supplier_context(
-        supplier_rows,
-        order_rows,
-        supplier_network_rows,
-        explicit_critical_supplier_ids=critical_supplier_ids,
-    )
-    material_suppliers_by_material = build_material_suppliers(supplier_materials)
-    edge_material_pairs, edge_monthly_active_counts, edge_activity_sources = (
-        build_supplier_demand_edge_context(
-            supplier_ids,
-            outgoing_edges,
-            supplier_materials,
-            children_by_material,
-            monthly_planned_demand_by_material,
-            monthly_planned_production_by_material,
+    try:
+        from xd_supply_chain.studies.study_04_response_recovery.pipeline.orchestrator import (
+            build_monthly_dataset_payload as orchestrated_build_monthly_dataset_payload,
         )
-    )
-    material_shocks = build_event_driven_material_shocks(
-        source_tables,
-        supplier_materials,
-        materials_by_id,
-        children_by_material,
-        month_index_by_key,
-    )
-    forced_zero_demand_lookup = build_forced_zero_demand_lookup(scenario_tuning)
-    material_monthly_rows, recovery_rows, material_lookup, supplier_supply_rows = (
-        simulate_material_monthly_state(
-        material_ids,
-        materials_by_id,
-        children_by_material,
-        parents_by_material,
-        initial_inventory_by_material,
-        monthly_planned_production_by_material,
-        monthly_output_efficiency_by_material,
-        monthly_planned_demand_by_material,
-        month_labels,
-        material_shocks,
+    except ImportError:
+        from pipeline.orchestrator import (
+            build_monthly_dataset_payload as orchestrated_build_monthly_dataset_payload,
+        )
+
+    return orchestrated_build_monthly_dataset_payload(
+        source_tables=source_tables,
+        allow_recovery_actions=allow_recovery_actions,
         supplier_mode=supplier_mode,
         node_scope=node_scope,
-        allow_recovery_actions=allow_recovery_actions,
-        supplier_ids=supplier_ids,
-        suppliers_by_id=suppliers_by_id,
-        supplier_materials=supplier_materials,
-        critical_suppliers=critical_suppliers,
-        supplier_critical_flag_source=supplier_critical_flag_source,
-        material_suppliers_by_material=material_suppliers_by_material,
+        critical_supplier_ids=critical_supplier_ids,
+        critical_material_ids=critical_material_ids,
+        scenario_tuning=scenario_tuning,
     )
-    )
-    if supplier_mode == "demand":
-        supplier_supply_rows = []
-        demand_edge_rows, supplier_demand_rows, demand_seed_rows = build_supplier_demand_monthly_state(
-            supplier_ids,
-            suppliers_by_id,
-            outgoing_edges,
-            critical_suppliers,
-            edge_material_pairs,
-            edge_monthly_active_counts,
-            edge_activity_sources,
-            month_labels,
-            node_scope=node_scope,
-            supplier_critical_flag_source=supplier_critical_flag_source,
-            forced_zero_demand_lookup=forced_zero_demand_lookup,
-        )
-    else:
-        demand_edge_rows = []
-        supplier_demand_rows = []
-        demand_seed_rows = []
-    seed_rows = build_seed_summary(material_shocks, demand_seed_rows, month_labels)
-
-    return {
-        "material_monthly_state": material_monthly_rows,
-        "supplier_monthly_supply_state": supplier_supply_rows,
-        "supplier_demand_edge_monthly_state": demand_edge_rows,
-        "supplier_monthly_demand_state": supplier_demand_rows,
-        "recovery_actions": recovery_rows,
-        "scenario_seed_summary": seed_rows,
-        "metadata": {
-            "total_months": TOTAL_MONTHS,
-            "history_months": HISTORY_MONTHS,
-            "forecast_months": TOTAL_MONTHS - HISTORY_MONTHS,
-            "interruption_duration": INTERRUPTION_DURATION,
-            "allow_recovery_actions": allow_recovery_actions,
-            "supplier_mode": supplier_mode,
-            "node_scope": node_scope,
-            "critical_supplier_flag_source": supplier_critical_flag_source,
-            "month_labels": month_labels,
-            "history_month_labels": month_labels[:HISTORY_MONTHS],
-            "forecast_month_labels": month_labels[HISTORY_MONTHS:],
-        },
-    }
 
 
 def export_monthly_dataset(payload: dict, output_root: Path, output_run: str) -> dict:
@@ -1430,7 +1300,17 @@ def generate_monthly_sample(source_run: str, output_run: str) -> dict:
     tuning_path = Path(__file__).resolve().parent / "scenario_tuning.json"
     scenario_tuning = load_json(tuning_path) if tuning_path.exists() else {}
     if scenario_tuning:
-        from xd_supply_chain.studies.study_04_response_recovery.io import _apply_demo_augmentations
+        try:
+            from xd_supply_chain.studies.study_04_response_recovery.io import _apply_demo_augmentations
+        except ImportError:
+            import importlib.util
+
+            io_path = Path(__file__).resolve().parent / "io.py"
+            spec = importlib.util.spec_from_file_location("study04_io_local", io_path)
+            module = importlib.util.module_from_spec(spec)
+            assert spec and spec.loader
+            spec.loader.exec_module(module)
+            _apply_demo_augmentations = module._apply_demo_augmentations
 
         source_tables = _apply_demo_augmentations(source_tables, scenario_tuning)
     default_scenario_key = scenario_tuning.get("default_scenario_key", "critical_supply")
@@ -1476,4 +1356,3 @@ def main() -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
-
